@@ -1,0 +1,285 @@
+// Polls LinkedIn's public (logged-out) job search and pushes jobs that are
+// new since the last run to an ntfy topic. No LinkedIn account is used.
+// Runs on a schedule in GitHub Actions; seen job IDs persist via the
+// Actions cache (see .github/workflows/job-alerts.yml).
+
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+
+const KEYWORDS =
+  '("software engineer" OR "software developer" OR "full stack" OR "backend engineer" OR "SDE 2" OR "SDE II" ' +
+  'OR "senior software engineer" OR "lead engineer" OR "team lead") AND ' +
+  '("Next.js" OR "React" OR "Node.js" OR "TypeScript" OR "Python" OR "Azure" OR ".NET" OR "Salesforce")';
+
+// priority searches run every time; the others take turns, one per run,
+// to keep requests per run low (LinkedIn rate-limits the guest API).
+// geoId values come from LinkedIn's own location picker.
+// distance is in miles (LinkedIn's unit); 50 mi ≈ 80 km around Noida covers
+// Gurugram, Delhi and the rest of NCR.
+const SEARCHES = [
+  { name: 'Delhi NCR', geoId: '104869687', distance: 50, priority: true },
+  { name: 'Bengaluru', geoId: '90009633', priority: false },
+  { name: 'Pune', geoId: '90009642', priority: false },
+  { name: 'India', geoId: '102713980', priority: false },
+];
+
+const POSTED_WITHIN_SECONDS = 3600; // LinkedIn "past hour" filter
+const PAGES_PER_SEARCH = 2; // guest API returns ~10 jobs per page
+const SEEN_FILE = process.env.SEEN_FILE || 'state/seen.json';
+const SEEN_TTL_DAYS = 14;
+const NTFY_TOPIC = process.env.NTFY_TOPIC;
+const NTFY_SERVER = process.env.NTFY_SERVER || 'https://ntfy.sh';
+
+const HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  'Accept-Language': 'en-US,en;q=0.9',
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const jitter = (min, max) => sleep(min + Math.random() * (max - min));
+
+function decodeEntities(s) {
+  return s
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
+}
+
+function textOf(html, className) {
+  const re = new RegExp(`class="[^"]*\\b${className}\\b[^"]*"[^>]*>([\\s\\S]*?)</`, 'i');
+  const m = html.match(re);
+  if (!m) return null;
+  const inner = m[1].replace(/<[^>]+>/g, ' ');
+  return decodeEntities(inner.replace(/\s+/g, ' ').trim()) || null;
+}
+
+export function parseSearchResults(html) {
+  const jobs = [];
+  for (const chunk of html.split(/<li[\s>]/).slice(1)) {
+    const id = (chunk.match(/urn:li:jobPosting:(\d+)/) || [])[1];
+    if (!id) continue;
+    // Company sits inside a nested <a> in the subtitle <h4>.
+    const subtitle = chunk.match(/base-search-card__subtitle[^>]*>([\s\S]*?)<\/h4>/i);
+    const company = subtitle
+      ? decodeEntities(subtitle[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()) || null
+      : null;
+    jobs.push({
+      id,
+      title: textOf(chunk, 'base-search-card__title'),
+      company,
+      location: textOf(chunk, 'job-search-card__location'),
+      postedText: (chunk.match(/<time[^>]*>([\s\S]*?)<\/time>/) || [])[1]?.replace(/\s+/g, ' ').trim() || null,
+      url: `https://www.linkedin.com/jobs/view/${id}/`,
+    });
+  }
+  return jobs;
+}
+
+export function parseApplicants(html) {
+  const m =
+    html.match(/num-applicants__caption[^>]*>([^<]*)</i) ||
+    html.match(/(Be among the first \d+ applicants|Over \d+ applicants|\d+ applicants)/i);
+  return m ? m[1].replace(/\s+/g, ' ').trim() : null;
+}
+
+class RateLimited extends Error {}
+
+// LinkedIn's guest endpoints answer 429 after a handful of quick requests.
+// Back off once; if it persists, stop this run rather than hammering it.
+async function fetchText(url) {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const res = await fetch(url, { headers: HEADERS });
+    if (res.ok) return res.text();
+    if (res.status === 400 || res.status === 404) return '';
+    console.warn(`HTTP ${res.status} for ${url.slice(0, 90)}… (attempt ${attempt}/2)`);
+    if (res.status === 429 && attempt === 2) throw new RateLimited('LinkedIn rate limit (429)');
+    if (attempt < 2) await sleep(12000 + Math.random() * 6000);
+  }
+  return null;
+}
+
+function searchUrl(search, start) {
+  const params = new URLSearchParams({
+    keywords: KEYWORDS,
+    geoId: search.geoId,
+    f_TPR: `r${POSTED_WITHIN_SECONDS}`,
+    sortBy: 'DD',
+    start: String(start),
+  });
+  if (search.distance) params.set('distance', String(search.distance));
+  return `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?${params}`;
+}
+
+async function fetchSearch(search) {
+  const found = [];
+  let failed = false;
+  for (let page = 0; page < PAGES_PER_SEARCH; page++) {
+    const html = await fetchText(searchUrl(search, found.length));
+    if (html === null) {
+      failed = true;
+      break;
+    }
+    const jobs = parseSearchResults(html);
+    found.push(...jobs);
+    if (jobs.length < 10) break;
+    await jitter(4000, 7000);
+  }
+  return { jobs: found, failed };
+}
+
+function loadState() {
+  if (!existsSync(SEEN_FILE)) return null;
+  try {
+    const s = JSON.parse(readFileSync(SEEN_FILE, 'utf8'));
+    return { seen: s.seen || {}, rotation: s.rotation || 0, blockedRuns: s.blockedRuns || 0 };
+  } catch {
+    return { seen: {}, rotation: 0 };
+  }
+}
+
+function saveState(state) {
+  const cutoff = Date.now() - SEEN_TTL_DAYS * 864e5;
+  for (const [k, t] of Object.entries(state.seen)) if (t < cutoff) delete state.seen[k];
+  writeFileSync(SEEN_FILE, JSON.stringify(state));
+}
+
+function searchesForRun(rotation) {
+  const rotated = SEARCHES.filter((s) => !s.priority);
+  return [
+    ...SEARCHES.filter((s) => s.priority),
+    ...(rotated.length ? [rotated[rotation % rotated.length]] : []),
+  ];
+}
+
+async function publish(body) {
+  if (!NTFY_TOPIC) {
+    console.log('[dry run, NTFY_TOPIC not set]', body.title);
+    return;
+  }
+  const res = await fetch(NTFY_SERVER, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ topic: NTFY_TOPIC, ...body }),
+  });
+  if (!res.ok) console.error(`ntfy HTTP ${res.status}: ${await res.text()}`);
+}
+
+async function notifyJob(job) {
+  await publish({
+    title: `${job.title} @ ${job.company}`,
+    message: [
+      `📍 ${job.location || 'Location not shown'}`,
+      `⏰ Posted ${job.postedText || 'recently'}`,
+      `👥 ${job.applicants || 'Applicant count not shown'}`,
+      `🔎 ${job.searches.join(', ')}`,
+      'Tap to open the job.',
+    ].join('\n'),
+    click: job.url,
+    priority: job.priority ? 5 : 4,
+    tags: job.priority ? ['rotating_light', 'briefcase'] : ['briefcase'],
+  });
+}
+
+export async function main() {
+  const previous = loadState();
+  const firstRun = previous === null;
+  const state = previous || { seen: {}, rotation: 0 };
+  const seen = state.seen;
+  // On the first run check every search, so all of them get seeded.
+  const searches = firstRun ? SEARCHES : searchesForRun(state.rotation);
+  state.rotation += 1;
+
+  // Same job can match several searches (e.g. NCR and India); merge them.
+  const byId = new Map();
+  let failures = 0;
+  let rateLimited = false;
+  for (const search of searches) {
+    let result;
+    try {
+      result = await fetchSearch(search);
+    } catch (err) {
+      if (!(err instanceof RateLimited)) throw err;
+      console.warn(`${search.name}: rate-limited, skipping the rest of this run.`);
+      rateLimited = true;
+      failures++;
+      break;
+    }
+    const { jobs, failed } = result;
+    if (failed) failures++;
+    console.log(`${search.name}: ${jobs.length} job(s) posted in the last hour${failed ? ' (partial, request failed)' : ''}`);
+    for (const job of jobs) {
+      const existing = byId.get(job.id);
+      if (existing) {
+        existing.searches.push(search.name);
+        existing.priority ||= search.priority;
+      } else {
+        byId.set(job.id, { ...job, searches: [search.name], priority: search.priority });
+      }
+    }
+    await jitter(5000, 9000);
+  }
+
+  const fresh = [...byId.values()].filter((j) => !seen[j.id]);
+  const now = Date.now();
+
+  if (firstRun) {
+    // Don't flood the phone on the very first run: remember what's already
+    // posted and only alert on what appears after this.
+    for (const j of byId.values()) seen[j.id] = now;
+    await publish({
+      title: 'Job alerts are live',
+      message: `Watching ${SEARCHES.map((s) => s.name).join(', ')}. ${byId.size} job(s) from the last hour were noted; you'll get alerts for anything newer.${rateLimited ? ' (Some searches were rate-limited on this first run.)' : ''}`,
+      tags: ['white_check_mark'],
+      priority: 3,
+    });
+  } else {
+    // Priority (NCR) first so they arrive at the top of the phone.
+    fresh.sort((a, b) => Number(b.priority) - Number(a.priority));
+    for (const job of fresh) {
+      // Applicant count is a nice-to-have: skip it if LinkedIn is throttling.
+      if (!rateLimited) {
+        try {
+          const detail = await fetchText(`https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/${job.id}`);
+          job.applicants = detail ? parseApplicants(detail) : null;
+        } catch (err) {
+          if (!(err instanceof RateLimited)) throw err;
+          rateLimited = true;
+        }
+      }
+      await notifyJob(job);
+      seen[job.id] = now;
+      console.log(`Alerted: ${job.title} @ ${job.company} [${job.searches.join(', ')}] ${job.applicants || ''}`);
+      await jitter(1000, 2500);
+    }
+  }
+
+  // Runs don't fail on throttling (GitHub would email on every failed
+  // scheduled run). Instead, warn once on the phone if it lasts ~30 min.
+  const blocked = rateLimited || failures === searches.length;
+  const wasBlocked = (state.blockedRuns || 0) >= 6;
+  state.blockedRuns = blocked ? (state.blockedRuns || 0) + 1 : 0;
+  if (state.blockedRuns === 6) {
+    await publish({
+      title: 'Job alerts: LinkedIn is throttling',
+      message: 'The last 6 checks were rate-limited, so alerts may be delayed. It retries automatically every run.',
+      tags: ['warning'],
+      priority: 3,
+    });
+  }
+  if (!blocked && wasBlocked) {
+    await publish({ title: 'Job alerts: back to normal', message: 'LinkedIn checks are working again.', tags: ['white_check_mark'], priority: 2 });
+  }
+
+  saveState(state);
+  console.log(`New: ${firstRun ? 0 : fresh.length}. Tracking ${Object.keys(seen).length} seen job(s).${blocked ? ' Throttled this run.' : ''}`);
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((err) => {
+    console.error(err.message);
+    process.exit(1);
+  });
+}

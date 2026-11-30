@@ -1,0 +1,44 @@
+name: LinkedIn job alerts
+
+on:
+  schedule:
+    # Every 5 minutes (GitHub's minimum). GitHub can start scheduled runs a
+    # few minutes late when its runners are busy.
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: job-alerts
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # Seen job IDs carry over between runs through the cache: restore the
+      # most recent one, then save under a new key at the end of every run.
+      - name: Restore seen jobs
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: seen-${{ github.run_id }}
+          restore-keys: seen-
+
+      - name: Check for new jobs
+        run: mkdir -p state && node bot.mjs
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+
+      - name: Save seen jobs
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: seen-${{ github.run_id }}

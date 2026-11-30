@@ -1,0 +1,44 @@
+# LinkedIn job alerts → phone
+
+Checks LinkedIn every ~5 minutes for newly posted jobs and pushes them to the
+[ntfy](https://ntfy.sh) app. Runs on GitHub Actions, so no computer has to be
+on, and it uses LinkedIn's **public, logged-out** job search, so no LinkedIn
+account or cookie is involved.
+
+## What it watches
+
+Keywords: software engineer / developer / full stack / backend engineer /
+SDE 2 / senior / lead / team lead, **and** at least one of Next.js, React,
+Node.js, TypeScript, Python, Azure, .NET, Salesforce. All workplace types.
+Only jobs posted in the last hour, newest first.
+
+| Search | Checked | Alert |
+|---|---|---|
+| Delhi NCR (Noida + 50 mi: Gurugram, Delhi) | every run (~5 min) | urgent |
+| Bengaluru, Pune, India-wide | one per run, in turn (~15 min each) | high |
+
+Each alert shows title, company, location, posted time, applicant count, and
+opens the job when tapped. A job matching several searches is sent once.
+
+Edit `KEYWORDS` and `SEARCHES` at the top of `bot.mjs` to change this.
+
+## Setup
+
+1. Repo **Settings → Secrets and variables → Actions → New repository
+   secret**: name `NTFY_TOPIC`, value = your private ntfy topic.
+2. Subscribe to the same topic in the ntfy phone app.
+3. **Actions** tab → *LinkedIn job alerts* → **Run workflow** once. You'll get
+   "Job alerts are live"; after that it runs on its own every 5 minutes.
+
+## Notes
+
+- GitHub can start scheduled runs a few minutes late when busy, so alerts
+  typically arrive 5–15 minutes after a job is posted.
+- LinkedIn rate-limits the public search. The bot keeps requests low (2–3 per
+  run), backs off on HTTP 429, and sends one phone warning if it stays
+  throttled for ~30 minutes.
+- GitHub pauses scheduled workflows in a public repo after 60 days without
+  commits; it emails first, and re-enabling is one click in the Actions tab.
+- The repo must be **public** for free unlimited Actions minutes (a private
+  repo's 2,000 free minutes/month run out in about a week at this frequency).
+  The ntfy topic stays private as a secret.
