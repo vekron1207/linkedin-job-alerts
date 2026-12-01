@@ -34,8 +34,10 @@ Edit `KEYWORDS` and `SEARCHES` at the top of `bot.mjs` to change this.
 
 ## Notes
 
-- GitHub can start scheduled runs a few minutes late when busy, so alerts
-  typically arrive 5–15 minutes after a job is posted.
+- Each run queues the next one ~5 minutes later (GitHub's own cron is
+  unreliable on new repos); the cron schedule stays as a backup that restarts
+  the chain if it ever stops. Alerts typically arrive within 5–10 minutes of a
+  job being posted.
 - LinkedIn rate-limits the public search. The bot keeps requests low (2–3 per
   run), backs off on HTTP 429, and sends one phone warning if it stays
   throttled for ~30 minutes.
