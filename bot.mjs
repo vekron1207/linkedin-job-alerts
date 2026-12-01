@@ -1,7 +1,8 @@
 // Polls LinkedIn's public (logged-out) job search and pushes jobs that are
 // new since the last run to an ntfy topic. No LinkedIn account is used.
-// Runs on a schedule in GitHub Actions; seen job IDs persist via the
-// Actions cache (see .github/workflows/job-alerts.yml).
+// Runs every ~30 minutes in GitHub Actions; seen job IDs persist via the
+// Actions cache (see .github/workflows/job-alerts.yml). Each run sends one
+// notification per location with the newest few jobs there.
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 
@@ -18,8 +19,9 @@ const KEYWORDS =
   'OR "Java" OR "Spring Boot" OR ".NET" OR "C#" OR "Azure" OR "AWS" OR "Salesforce" OR "Docker" ' +
   'OR "Kubernetes" OR "PostgreSQL" OR "microservices")';
 
-// priority searches run every time; the others take turns, one per run,
-// to keep requests per run low (LinkedIn rate-limits the guest API).
+// All searches run every time (runs are 30 min apart, so the request count
+// stays low). priority marks the NCR search, whose alerts are sent last so
+// they sit on top of the phone's notification list, and at higher priority.
 // geoId values come from LinkedIn's own location picker.
 // distance is in miles (LinkedIn's unit); 50 mi ≈ 80 km around Noida covers
 // Gurugram, Delhi and the rest of NCR.
@@ -147,9 +149,9 @@ function loadState() {
   if (!existsSync(SEEN_FILE)) return null;
   try {
     const s = JSON.parse(readFileSync(SEEN_FILE, 'utf8'));
-    return { seen: s.seen || {}, rotation: s.rotation || 0, blockedRuns: s.blockedRuns || 0 };
+    return { seen: s.seen || {}, blockedRuns: s.blockedRuns || 0 };
   } catch {
-    return { seen: {}, rotation: 0 };
+    return { seen: {}, blockedRuns: 0 };
   }
 }
 
@@ -159,13 +161,6 @@ function saveState(state) {
   writeFileSync(SEEN_FILE, JSON.stringify(state));
 }
 
-function searchesForRun(rotation) {
-  const rotated = SEARCHES.filter((s) => !s.priority);
-  return [
-    ...SEARCHES.filter((s) => s.priority),
-    ...(rotated.length ? [rotated[rotation % rotated.length]] : []),
-  ];
-}
 
 async function publish(body) {
   if (!NTFY_TOPIC) {
@@ -187,7 +182,7 @@ const CITY_ALIASES = [
   [/pune|pimpri/i, 'Pune'],
   [/gurugram|gurgaon/i, 'Gurugram'],
   [/noida/i, 'Noida'],
-  [/delhi/i, 'Delhi'],
+  [/delhi|ghaziabad|faridabad/i, 'Delhi NCR'],
   [/hyderabad/i, 'Hyderabad'],
   [/chennai/i, 'Chennai'],
   [/mumbai|navi mumbai|thane/i, 'Mumbai'],
@@ -198,89 +193,61 @@ const CITY_ALIASES = [
 function shortCity(location) {
   if (!location) return null;
   for (const [re, name] of CITY_ALIASES) if (re.test(location)) return name;
-  if (/^india$/i.test(location.trim())) return 'India (remote/any)';
+  if (/^india$/i.test(location.trim())) return 'Remote/any city';
   return location.replace(/^Greater\s+/i, '').replace(/\s+Area$/i, '').split(',')[0].trim() || null;
 }
 
-async function notifyJob(job) {
-  const city = shortCity(job.location);
-  await publish({
-    title: `${city ? `${city} · ` : ''}${job.title} @ ${job.company}`,
-    message: [
-      `📍 ${job.location || 'Location not shown'}`,
-      `⏰ Posted ${job.postedText || 'recently'}`,
-      `👥 ${job.applicants || 'Applicant count not shown'}`,
-      `🔎 ${job.searches.join(', ')}`,
-      'Tap to open the job.',
-    ].join('\n'),
-    click: job.url,
-    priority: job.priority ? 5 : 4,
-    tags: job.priority ? ['rotating_light', 'briefcase'] : ['briefcase'],
-  });
+// NCR, Bengaluru and Pune cities get their own notification; anything else
+// (Hyderabad, Chennai, remote…) is clubbed into one "Other cities" one.
+const NCR_CITIES = new Set(['Noida', 'Gurugram', 'Delhi NCR']);
+const OWN_GROUP_CITIES = new Set([...NCR_CITIES, 'Bengaluru', 'Pune']);
+const JOBS_PER_GROUP = 4;
+
+// LinkedIn search for a city, newest first, so "+N more" is one tap away.
+function citySearchUrl(city) {
+  const location = city === 'Delhi NCR' ? 'New Delhi, Delhi, India' : `${city}, India`;
+  const params = new URLSearchParams({ keywords: KEYWORDS, location, f_TPR: 'r3600', sortBy: 'DD' });
+  return `https://www.linkedin.com/jobs/search/?${params}`;
 }
 
-export // Non-priority jobs are grouped by city so NCR alerts aren't buried:
-// Bengaluru and Pune each get one summary per run, every other city shares
-// one "Other cities" summary with a heading per city.
-const OWN_DIGEST_CITIES = ['Bengaluru', 'Pune'];
-const DIGEST_MAX = 15;
-
-function digestLine(j) {
-  const apps = j.applicants ? ` · ${j.applicants.replace(/Be among the first (\d+) applicants/i, '<$1 applicants')}` : '';
-  return `• ${j.title} @ ${j.company}${apps}\n  ${j.url}`;
+function jobLine(j, withCity) {
+  const city = withCity ? ` (${shortCity(j.location) || 'India'})` : '';
+  return `• ${j.title} @ ${j.company}${city}\n  ${j.url}`;
 }
 
-async function notifyCityDigests(jobs) {
-  const byCity = new Map();
+function groupJobs(jobs) {
+  const groups = new Map();
   for (const j of jobs) {
-    const city = shortCity(j.location) || 'India (remote/any)';
-    if (!byCity.has(city)) byCity.set(city, []);
-    byCity.get(city).push(j);
+    const city = shortCity(j.location);
+    const key = city && OWN_GROUP_CITIES.has(city) ? city : 'Other cities';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(j);
   }
+  return groups;
+}
 
-  for (const city of OWN_DIGEST_CITIES) {
-    const list = byCity.get(city);
-    if (!list) continue;
-    byCity.delete(city);
-    const lines = list.slice(0, DIGEST_MAX).map(digestLine);
-    if (list.length > DIGEST_MAX) lines.push(`…and ${list.length - DIGEST_MAX} more.`);
-    await publish({
-      title: `${city} · ${list.length} new job${list.length === 1 ? '' : 's'}`,
-      message: lines.join('\n'),
-      priority: 3,
-      tags: ['briefcase'],
-    });
-  }
-
-  if (byCity.size) {
-    const cities = [...byCity.entries()].sort((a, b) => b[1].length - a[1].length);
-    const total = cities.reduce((n, [, l]) => n + l.length, 0);
-    const sections = [];
-    let shown = 0;
-    for (const [city, list] of cities) {
-      if (shown >= DIGEST_MAX) break;
-      const take = list.slice(0, DIGEST_MAX - shown);
-      shown += take.length;
-      sections.push(`— ${city} (${list.length}) —\n${take.map(digestLine).join('\n')}`);
-    }
-    if (total > shown) sections.push(`…and ${total - shown} more.`);
-    await publish({
-      title: `Other cities · ${total} new job${total === 1 ? '' : 's'}`,
-      message: sections.join('\n\n'),
-      priority: 2,
-      tags: ['earth_asia'],
-    });
-  }
+async function notifyGroup(name, jobs) {
+  const isNcr = NCR_CITIES.has(name);
+  const shown = jobs.slice(0, JOBS_PER_GROUP);
+  const lines = shown.map((j) => jobLine(j, name === 'Other cities'));
+  const extra = jobs.length - shown.length;
+  if (extra > 0) lines.push(`+${extra} more${name === 'Other cities' ? '' : ', tap to see all'}`);
+  await publish({
+    title: `${name} · ${jobs.length} new job${jobs.length === 1 ? '' : 's'}`,
+    message: lines.join('\n'),
+    // Tapping opens the single job, or the city's newest-first search.
+    click: jobs.length === 1 ? jobs[0].url : name === 'Other cities' ? undefined : citySearchUrl(name),
+    priority: isNcr ? 5 : name === 'Other cities' ? 2 : 3,
+    tags: isNcr ? ['rotating_light', 'briefcase'] : ['briefcase'],
+  });
 }
 
 export async function main() {
   const previous = loadState();
   const firstRun = previous === null;
-  const state = previous || { seen: {}, rotation: 0 };
+  const state = previous || { seen: {}, blockedRuns: 0 };
   const seen = state.seen;
-  // On the first run check every search, so all of them get seeded.
-  const searches = firstRun ? SEARCHES : searchesForRun(state.rotation);
-  state.rotation += 1;
+  const searches = SEARCHES;
 
   // Same job can match several searches (e.g. NCR and India); merge them.
   const byId = new Map();
@@ -292,10 +259,13 @@ export async function main() {
       result = await fetchSearch(search);
     } catch (err) {
       if (!(err instanceof RateLimited)) throw err;
-      console.warn(`${search.name}: rate-limited, skipping the rest of this run.`);
+      // Skip just this search (the next run's 1-hour window still covers it)
+      // and give LinkedIn a longer pause before the next one.
+      console.warn(`${search.name}: rate-limited, skipping it this run.`);
       rateLimited = true;
       failures++;
-      break;
+      await jitter(40000, 60000);
+      continue;
     }
     const { jobs, failed } = result;
     if (failed) failures++;
@@ -327,42 +297,28 @@ export async function main() {
       priority: 3,
     });
   } else {
-    // Priority (NCR) jobs: one urgent alert each, with applicant count.
-    // Everything else: a single digest for this run.
-    const priorityJobs = fresh.filter((j) => j.priority);
-    const otherJobs = fresh.filter((j) => !j.priority);
-    for (const job of priorityJobs) {
-      // Applicant count is a nice-to-have: skip it if LinkedIn is throttling.
-      if (!rateLimited) {
-        try {
-          const detail = await fetchText(`https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/${job.id}`);
-          job.applicants = detail ? parseApplicants(detail) : null;
-        } catch (err) {
-          if (!(err instanceof RateLimited)) throw err;
-          rateLimited = true;
-        }
-      }
-      await notifyJob(job);
-      seen[job.id] = now;
-      console.log(`Alerted: ${job.title} @ ${job.company} [${job.searches.join(', ')}] ${job.applicants || ''}`);
-      await jitter(1000, 2500);
+    // One notification per location, newest jobs first (LinkedIn returns
+    // them newest first). NCR goes last so it lands on top of the list.
+    const groups = groupJobs(fresh);
+    const order = [...groups.keys()].sort((x, y) => Number(NCR_CITIES.has(x)) - Number(NCR_CITIES.has(y)));
+    for (const name of order) {
+      const jobs = groups.get(name);
+      await notifyGroup(name, jobs);
+      console.log(`${name}: sent ${Math.min(jobs.length, JOBS_PER_GROUP)} of ${jobs.length} new job(s)`);
+      await jitter(800, 1500);
     }
-    if (otherJobs.length) {
-      await notifyCityDigests(otherJobs);
-      for (const job of otherJobs) seen[job.id] = now;
-      console.log(`Digest: ${otherJobs.length} job(s) in ${[...new Set(otherJobs.map((j) => shortCity(j.location)))].join(', ')}`);
-    }
+    for (const j of fresh) seen[j.id] = now;
   }
 
-  // Runs don't fail on throttling (GitHub would email on every failed
-  // scheduled run). Instead, warn once on the phone if it lasts ~30 min.
+  // Runs don't fail on throttling (GitHub would email on every failed run).
+  // Instead, warn once on the phone if it lasts about an hour.
   const blocked = rateLimited || failures === searches.length;
-  const wasBlocked = (state.blockedRuns || 0) >= 6;
+  const wasBlocked = (state.blockedRuns || 0) >= 2;
   state.blockedRuns = blocked ? (state.blockedRuns || 0) + 1 : 0;
-  if (state.blockedRuns === 6) {
+  if (state.blockedRuns === 2) {
     await publish({
       title: 'Job alerts: LinkedIn is throttling',
-      message: 'The last 6 checks were rate-limited, so alerts may be delayed. It retries automatically every run.',
+      message: 'The last 2 checks (about an hour) were rate-limited, so some alerts may be missed. It keeps retrying every 30 minutes.',
       tags: ['warning'],
       priority: 3,
     });

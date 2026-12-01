@@ -1,6 +1,6 @@
 # LinkedIn job alerts → phone
 
-Checks LinkedIn every ~5 minutes for newly posted jobs and pushes them to the
+Checks LinkedIn every ~30 minutes for newly posted jobs and pushes them to the
 [ntfy](https://ntfy.sh) app. Runs on GitHub Actions, so no computer has to be
 on, and it uses LinkedIn's **public, logged-out** job search, so no LinkedIn
 account or cookie is involved.
@@ -15,14 +15,19 @@ Internship, trainee, recruiter/HR, sales, marketing, testing/QA, business
 analyst, administrator, customer success and data scientist titles are skipped.
 Only jobs posted in the last hour, newest first.
 
-| Search | Checked | How it arrives |
-|---|---|---|
-| Delhi NCR (Noida + 50 mi: Gurugram, Delhi) | every run (~5 min) | one urgent alert per job, titled with the city ("Noida · …") |
-| Bengaluru, Pune | one per run, in turn | one summary per city per run |
-| India-wide | in turn | one "Other cities" summary, grouped by city |
+Every run checks Delhi NCR (Noida + 50 mi: Gurugram, Delhi), Bengaluru, Pune
+and India-wide, then sends **one notification per location** with the newest
+4 jobs (and "+N more"):
 
-NCR alerts show applicant count and open the job when tapped; summaries list
-each job with its link. A job matching several searches is sent once.
+| Notification | Priority |
+|---|---|
+| Noida · N new jobs, Gurugram · N new jobs, Delhi NCR · N new jobs | urgent, sent last so they sit on top |
+| Bengaluru · N new jobs, Pune · N new jobs | normal |
+| Other cities · N new jobs (Hyderabad, Chennai, remote…) | low |
+
+Each job line has its link; tapping a city notification opens that city's
+LinkedIn search sorted newest first. A job matching several searches is sent
+once.
 
 Edit `KEYWORDS` and `SEARCHES` at the top of `bot.mjs` to change this.
 
@@ -36,13 +41,13 @@ Edit `KEYWORDS` and `SEARCHES` at the top of `bot.mjs` to change this.
 
 ## Notes
 
-- Each run queues the next one ~5 minutes later (GitHub's own cron is
-  unreliable on new repos); the cron schedule stays as a backup that restarts
-  the chain if it ever stops. Alerts typically arrive within 5–10 minutes of a
-  job being posted.
-- LinkedIn rate-limits the public search. The bot keeps requests low (2–3 per
-  run), backs off on HTTP 429, and sends one phone warning if it stays
-  throttled for ~30 minutes.
+- Each run queues the next one ~30 minutes later (GitHub's own cron never
+  started on this repo); the cron schedule stays as a backup that restarts the
+  chain if it ever stops.
+- LinkedIn rate-limits the public search. The bot makes about 5 requests per
+  run, pauses and moves on if a search is throttled (the next run's 1-hour
+  window still covers it), and sends one phone warning if it stays throttled
+  for about an hour.
 - GitHub pauses scheduled workflows in a public repo after 60 days without
   commits; it emails first, and re-enabling is one click in the Actions tab.
 - The repo must be **public** for free unlimited Actions minutes (a private

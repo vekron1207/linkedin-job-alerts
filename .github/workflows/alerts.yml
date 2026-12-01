@@ -2,10 +2,10 @@ name: LinkedIn job alerts
 
 on:
   schedule:
-    # Backup trigger, every 5 minutes, offset from :00 because GitHub delays
-    # or drops more runs at the top of the hour. It also restarts the chain
-    # below if that ever stops.
-    - cron: '3-58/5 * * * *'
+    # Backup trigger every 30 minutes, offset from :00/:30 because GitHub
+    # delays or drops more runs then. It also restarts the chain below if
+    # that ever stops.
+    - cron: '7,37 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -19,7 +19,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
       - name: Note start time
         run: echo "RUN_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -52,7 +52,7 @@ jobs:
           key: seen-${{ github.run_id }}
 
       # GitHub's cron can start late or not at all on new repos, so each run
-      # queues the next one ~5 minutes after it started. Runs started by
+      # queues the next one ~30 minutes after it started. Runs started by
       # GITHUB_TOKEN via workflow_dispatch are allowed to trigger workflows.
       # Skips queuing if another run is already waiting or running, so the
       # cron backup and this chain never multiply.
@@ -62,7 +62,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           elapsed=$(( $(date +%s) - RUN_STARTED ))
-          wait=$(( 290 - elapsed ))
+          wait=$(( 1790 - elapsed ))
           if [ "$wait" -gt 0 ]; then sleep "$wait"; fi
           queued=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=queued&per_page=1" --jq '.total_count')
           running=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=in_progress&per_page=1" --jq '.total_count')
@@ -70,6 +70,6 @@ jobs:
           if [ "$others" -gt 0 ]; then
             echo "Another run is already queued or running; not queuing a duplicate."
           else
-            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/job-alerts.yml/dispatches" -f ref="$GITHUB_REF_NAME"
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/alerts.yml/dispatches" -f ref="$GITHUB_REF_NAME"
             echo "Queued the next check."
           fi
