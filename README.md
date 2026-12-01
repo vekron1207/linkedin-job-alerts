@@ -16,12 +16,12 @@ analyst, administrator, customer success and data scientist titles are skipped.
 Only jobs posted in the last hour, newest first.
 
 Every run checks Delhi NCR (Noida + 50 mi: Gurugram, Delhi), Bengaluru, Pune
-and India-wide, then sends **one notification per location** with the 3 most
+and India-wide, then sends **one notification per location** with the 4 most
 recently posted jobs first, each with how long ago it was posted (and "+N more"):
 
 | Notification | Priority |
 |---|---|
-| Noida · N new jobs, Gurugram · N new jobs, Delhi NCR · N new jobs | urgent, sent last so they sit on top |
+| Noida · N new jobs, Gurugram · N new jobs, Delhi NCR · N new jobs | high (short vibration), sent last so they sit on top |
 | Bengaluru · N new jobs, Pune · N new jobs | normal |
 | Other cities · N new jobs (Hyderabad, Chennai, remote…) | low |
 
@@ -31,34 +31,9 @@ once.
 
 Edit `KEYWORDS` and `SEARCHES` at the top of `bot.mjs` to change this.
 
-## Outreach for each job
-
-For every new job, the bot also reads the public job page and:
-
-- **Finds a contact email** if the post lists one ("send your CV to…").
-  Addresses aren't guessed; noreply, privacy and accommodation addresses are
-  ignored.
-- **Saves a Gmail draft** to that address with the resume attached (one of
-  three light-hearted templates). Drafts are never sent automatically; review
-  them in Gmail → Drafts. The same address isn't drafted again within 7 days.
-- **Adds a LinkedIn note** for each job, under 300 characters so it fits a
-  connection request: the alert's **Copy note 1/2/3** buttons copy just that
-  job's note. Each job also links to the company's People tab filtered by
-  "talent" (👥), and is flagged 👤 when LinkedIn lists a named job poster you
-  can message from the job page. Nothing is sent on LinkedIn automatically.
-
-Edit the templates in `outreach.mjs`.
-
-### Secrets for drafts
-
-| Secret | Value |
-|---|---|
-| `GMAIL_ADDRESS` | your Gmail address |
-| `GMAIL_APP_PASSWORD` | a Gmail app password (Google Account → Security → 2-Step Verification → App passwords) |
-| `RESUME_KEY` | the key `resume.pdf.enc` was encrypted with |
-
-Without them the bot still sends alerts and notes, just no drafts. To replace
-the resume: `openssl enc -aes-256-cbc -pbkdf2 -salt -in resume.pdf -out resume.pdf.enc -pass pass:<RESUME_KEY>`.
+Each job line shows how long ago it was posted, is flagged 👤 when LinkedIn
+lists a named job poster you can message from the job page, and links (👥) to
+the company's People tab filtered by "talent" to find recruiters.
 
 ## Setup
 

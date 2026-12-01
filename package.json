@@ -2,12 +2,8 @@
   "name": "linkedin-job-alerts",
   "private": true,
   "type": "module",
-  "description": "LinkedIn job alerts to ntfy, with Gmail drafts for jobs that list a contact email.",
+  "description": "LinkedIn job alerts to ntfy, grouped by city, every 30 minutes.",
   "scripts": {
     "start": "node bot.mjs"
-  },
-  "dependencies": {
-    "imapflow": "^1.0.0",
-    "nodemailer": "^6.9.0"
   }
 }

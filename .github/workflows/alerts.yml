@@ -29,20 +29,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-
-      - run: npm ci --no-audit --no-fund
-
-      # The resume is stored encrypted because the repo is public.
-      - name: Decrypt resume
-        env:
-          RESUME_KEY: ${{ secrets.RESUME_KEY }}
-        run: |
-          if [ -n "$RESUME_KEY" ]; then
-            openssl enc -d -aes-256-cbc -pbkdf2 -in resume.pdf.enc -out resume.pdf -pass env:RESUME_KEY
-          else
-            echo "RESUME_KEY not set; Gmail drafts will have no attachment."
-          fi
 
       # Seen job IDs carry over between runs through the cache: restore the
       # most recent one, then save under a new key at the end of every run.
@@ -57,12 +43,6 @@ jobs:
         run: mkdir -p state && node bot.mjs
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
-          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
-          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-
-      - name: Remove decrypted resume
-        if: always()
-        run: rm -f resume.pdf
 
       - name: Save seen jobs
         if: always()

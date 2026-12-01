@@ -6,8 +6,6 @@
 // posted first.
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { extractEmails, buildEmail, buildLinkedInNote, hiringTeamUrl } from './outreach.mjs';
-import { saveDrafts, draftsEnabled } from './drafts.mjs';
 
 // Broad on purpose: any developer/engineer/lead/architect title AND at least
 // one technology from the resume. LinkedIn matches these against title and
@@ -156,7 +154,7 @@ function loadState() {
     const s = JSON.parse(readFileSync(SEEN_FILE, 'utf8'));
     // throttleWarned is new; older state had no reliable blocked count, so
     // start counting afresh.
-    return { seen: s.seen || {}, drafted: s.drafted || {}, blockedRuns: 'throttleWarned' in s ? s.blockedRuns || 0 : 0, throttleWarned: !!s.throttleWarned };
+    return { seen: s.seen || {}, blockedRuns: 'throttleWarned' in s ? s.blockedRuns || 0 : 0, throttleWarned: !!s.throttleWarned };
   } catch {
     return { seen: {}, blockedRuns: 0 };
   }
@@ -208,9 +206,7 @@ function shortCity(location) {
 // (Hyderabad, Chennai, remote…) is clubbed into one "Other cities" one.
 const NCR_CITIES = new Set(['Noida', 'Gurugram', 'Delhi NCR']);
 const OWN_GROUP_CITIES = new Set([...NCR_CITIES, 'Bengaluru', 'Pune']);
-// ntfy allows at most 3 action buttons per notification, and each shown job
-// gets a "Copy note" button, so 3 jobs per location.
-const JOBS_PER_GROUP = 3;
+const JOBS_PER_GROUP = 4;
 
 // LinkedIn search for a city, newest first, so "+N more" is one tap away.
 function citySearchUrl(city) {
@@ -236,12 +232,17 @@ function ago(j) {
   return ` · ${Math.round(m / 60)}h ago`;
 }
 
+// The company's People tab filtered by "talent" (Talent Acquisition, People &
+// Talent…); in testing this surfaced the actual job posters.
+function hiringTeamUrl(job) {
+  if (!job.companySlug) return null;
+  return `https://www.linkedin.com/company/${job.companySlug}/people/?keywords=talent`;
+}
+
 function jobLine(j, n, withCity) {
   const city = withCity ? ` (${shortCity(j.location) || 'India'})` : '';
   const lines = [`${n}. ${j.title} @ ${j.company}${city}${ago(j)}`, `   ${j.url}`];
   if (j.hasPoster) lines.push('   👤 Job poster listed: open the job and tap Message');
-  if (j.draftedTo) lines.push(`   📧 Gmail draft ready → ${j.draftedTo}`);
-  else if (j.emails && j.emails.length) lines.push(`   📧 ${j.emails[0]}`);
   const team = hiringTeamUrl(j);
   if (team) lines.push(`   👥 ${team}`);
   return lines.join('\n');
@@ -266,69 +267,40 @@ async function notifyGroup(name, unsorted) {
   const lines = [shown.map((j, i) => jobLine(j, i + 1, name === 'Other cities')).join('\n\n')];
   const extra = jobs.length - shown.length;
   if (extra > 0) lines.push(`\n+${extra} more${name === 'Other cities' ? '' : ', tap to see all'}`);
-  lines.push('\n📋 "Copy note N" copies job N\'s LinkedIn note.');
   await publish({
     title: `${name} · ${jobs.length} new job${jobs.length === 1 ? '' : 's'}`,
     message: lines.join('\n'),
     // Tapping opens the single job, or the city's newest-first search.
     click: jobs.length === 1 ? jobs[0].url : name === 'Other cities' ? undefined : citySearchUrl(name),
-    // One button per job: copies just that job's LinkedIn note.
-    actions: shown.map((j, i) => ({ action: 'copy', label: `Copy note ${i + 1}`, value: buildLinkedInNote(j) })),
-    priority: isNcr ? 5 : name === 'Other cities' ? 2 : 3,
+    // 4 = high: pop-up with a short vibration (5 = urgent vibrates long).
+    priority: isNcr ? 4 : name === 'Other cities' ? 2 : 3,
     tags: isNcr ? ['rotating_light', 'briefcase'] : ['briefcase'],
   });
 }
 
-// Reads each new job's public page for a contact email (and applicant
-// count), then saves a Gmail draft with the resume for jobs that list one.
-// Pages are fetched slowly and the step stops at the first sign of
-// throttling; those jobs are still alerted, just without an email.
+// Reads each new job's public page for the applicant count and whether a
+// named job poster is attached. Pages are fetched slowly and the step stops
+// at the first sign of throttling; those jobs are still alerted.
 const MAX_DETAIL_FETCHES = 30;
-const REDRAFT_AFTER_DAYS = 7;
 
-async function enrichAndDraft(jobs, state) {
+async function enrich(jobs) {
   const ordered = [...jobs].sort((a, b) => minutesAgo(a.postedText) - minutesAgo(b.postedText));
   for (const job of ordered.slice(0, MAX_DETAIL_FETCHES)) {
     try {
       const html = await fetchText(`https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/${job.id}`);
       if (html) {
-        job.emails = extractEmails(html);
-        // The public page shows this block only when a named poster is
-        // attached to the job (their name is visible only when logged in).
-        job.hasPoster = /message-the-recruiter/.test(html);
         job.applicants = parseApplicants(html);
+        // Shown only when a named poster is attached to the job (their name
+        // is visible only when logged in).
+        job.hasPoster = /message-the-recruiter/.test(html);
       }
     } catch (err) {
       if (!(err instanceof RateLimited)) throw err;
-      console.warn('Job pages rate-limited; skipping email lookup for the rest of this run.');
+      console.warn('Job pages rate-limited; skipping the rest this run.');
       break;
     }
     await jitter(2500, 5000);
   }
-
-  state.drafted ||= {};
-  const cutoff = Date.now() - REDRAFT_AFTER_DAYS * 864e5;
-  for (const [e, t] of Object.entries(state.drafted)) if (t < cutoff) delete state.drafted[e];
-
-  const toDraft = [];
-  for (const job of ordered) {
-    const to = (job.emails || []).find((e) => !state.drafted[e]);
-    if (!to) continue;
-    toDraft.push({ job, to, ...buildEmail(job) });
-    state.drafted[to] = Date.now();
-  }
-  const withEmail = ordered.filter((j) => j.emails && j.emails.length).length;
-  console.log(`Emails found in ${withEmail} of ${Math.min(ordered.length, MAX_DETAIL_FETCHES)} job page(s).`);
-  if (!toDraft.length) return;
-  if (!draftsEnabled()) {
-    console.log('Gmail secrets not set; skipping drafts.');
-    for (const d of toDraft) delete state.drafted[d.to];
-    return;
-  }
-  const saved = await saveDrafts(toDraft.map(({ to, subject, text }) => ({ to, subject, text })));
-  toDraft.slice(0, saved).forEach((d) => (d.job.draftedTo = d.to));
-  for (const d of toDraft.slice(saved)) delete state.drafted[d.to];
-  console.log(`Gmail drafts saved: ${saved} of ${toDraft.length}.`);
 }
 
 export async function main() {
@@ -386,7 +358,7 @@ export async function main() {
       priority: 3,
     });
   } else {
-    await enrichAndDraft(fresh, state);
+    await enrich(fresh);
 
     // One notification per location, newest jobs first (LinkedIn returns
     // them newest first). NCR goes last so it lands on top of the list.
