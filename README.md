@@ -43,8 +43,9 @@ For every new job, the bot also reads the public job page and:
   them in Gmail → Drafts. The same address isn't drafted again within 7 days.
 - **Adds a LinkedIn note** for each job, under 300 characters so it fits a
   connection request: the alert's **Copy note 1/2/3** buttons copy just that
-  job's note. Each job also links to the company's people page filtered to
-  recruiters (👥). Nothing is sent on LinkedIn automatically.
+  job's note. Each job also links to the company's People tab filtered by
+  "talent" (👥), and is flagged 👤 when LinkedIn lists a named job poster you
+  can message from the job page. Nothing is sent on LinkedIn automatically.
 
 Edit the templates in `outreach.mjs`.
 

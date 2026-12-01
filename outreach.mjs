@@ -107,8 +107,10 @@ export function buildLinkedInNote(job) {
   return shorten(note, 300);
 }
 
-// LinkedIn company "people" page filtered to hiring-related titles.
+// The company's People tab filtered by "talent", which matches Talent
+// Acquisition, People & Talent and similar titles; in testing this surfaced
+// the actual job posters, where "recruiter" often matched nobody.
 export function hiringTeamUrl(job) {
   if (!job.companySlug) return null;
-  return `https://www.linkedin.com/company/${job.companySlug}/people/?keywords=recruiter`;
+  return `https://www.linkedin.com/company/${job.companySlug}/people/?keywords=talent`;
 }

@@ -239,6 +239,7 @@ function ago(j) {
 function jobLine(j, n, withCity) {
   const city = withCity ? ` (${shortCity(j.location) || 'India'})` : '';
   const lines = [`${n}. ${j.title} @ ${j.company}${city}${ago(j)}`, `   ${j.url}`];
+  if (j.hasPoster) lines.push('   👤 Job poster listed: open the job and tap Message');
   if (j.draftedTo) lines.push(`   📧 Gmail draft ready → ${j.draftedTo}`);
   else if (j.emails && j.emails.length) lines.push(`   📧 ${j.emails[0]}`);
   const team = hiringTeamUrl(j);
@@ -292,6 +293,9 @@ async function enrichAndDraft(jobs, state) {
       const html = await fetchText(`https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/${job.id}`);
       if (html) {
         job.emails = extractEmails(html);
+        // The public page shows this block only when a named poster is
+        // attached to the job (their name is visible only when logged in).
+        job.hasPoster = /message-the-recruiter/.test(html);
         job.applicants = parseApplicants(html);
       }
     } catch (err) {
