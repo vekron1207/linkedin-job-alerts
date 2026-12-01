@@ -2,9 +2,9 @@ name: LinkedIn job alerts
 
 on:
   schedule:
-    # Every 5 minutes (GitHub's minimum). GitHub can start scheduled runs a
-    # few minutes late when its runners are busy.
-    - cron: '*/5 * * * *'
+    # Every 5 minutes (GitHub's minimum), offset from :00 because GitHub
+    # delays or drops more runs at the top of the hour.
+    - cron: '3-58/5 * * * *'
   workflow_dispatch:
 
 concurrency:

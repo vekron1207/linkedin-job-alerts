@@ -5,10 +5,18 @@
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 
+// Broad on purpose: any developer/engineer/lead/architect title AND at least
+// one technology from the resume. LinkedIn matches these against title and
+// description, so this casts a wide net; the location and "past hour"
+// filters keep the volume manageable.
 const KEYWORDS =
-  '("software engineer" OR "software developer" OR "full stack" OR "backend engineer" OR "SDE 2" OR "SDE II" ' +
-  'OR "senior software engineer" OR "lead engineer" OR "team lead") AND ' +
-  '("Next.js" OR "React" OR "Node.js" OR "TypeScript" OR "Python" OR "Azure" OR ".NET" OR "Salesforce")';
+  '("software engineer" OR "software developer" OR "developer" OR "programmer" OR "full stack" OR "fullstack" ' +
+  'OR "backend" OR "back end" OR "SDE" OR "SWE" OR "platform engineer" OR "application engineer" ' +
+  'OR "lead engineer" OR "tech lead" OR "technical lead" OR "team lead" OR "engineering lead" ' +
+  'OR "solutions architect" OR "software architect") AND ' +
+  '("Next.js" OR "React" OR "Node.js" OR "TypeScript" OR "JavaScript" OR "Python" OR "Django" OR "FastAPI" ' +
+  'OR "Java" OR "Spring Boot" OR ".NET" OR "C#" OR "Azure" OR "AWS" OR "Salesforce" OR "Docker" ' +
+  'OR "Kubernetes" OR "PostgreSQL" OR "microservices")';
 
 // priority searches run every time; the others take turns, one per run,
 // to keep requests per run low (LinkedIn rate-limits the guest API).

@@ -7,9 +7,10 @@ account or cookie is involved.
 
 ## What it watches
 
-Keywords: software engineer / developer / full stack / backend engineer /
-SDE 2 / senior / lead / team lead, **and** at least one of Next.js, React,
-Node.js, TypeScript, Python, Azure, .NET, Salesforce. All workplace types.
+Keywords: any developer / engineer / full stack / backend / SDE / lead /
+architect title, **and** at least one of Next.js, React, Node.js, TypeScript,
+JavaScript, Python, Django, FastAPI, Java, Spring Boot, .NET, C#, Azure, AWS,
+Salesforce, Docker, Kubernetes, PostgreSQL, microservices. All workplace types.
 Only jobs posted in the last hour, newest first.
 
 | Search | Checked | Alert |
