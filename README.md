@@ -31,9 +31,18 @@ once.
 
 Edit `KEYWORDS` and `SEARCHES` at the top of `bot.mjs` to change this.
 
-Each job line shows how long ago it was posted, is flagged 👤 when LinkedIn
-lists a named job poster you can message from the job page, and links (👥) to
-the company's People tab filtered by "talent" to find recruiters.
+Each job is scored against the resume (role, seniority, stack, years asked
+for; see `match.mjs`). Weak matches are dropped, strong ones get a ⭐ and are
+listed first. Each job line shows:
+
+- how long ago it was posted and the applicant count (🟢 under 25, i.e. still
+  early)
+- ✓ the resume skills the post mentions, or why it's a weaker fit
+- 👤 when LinkedIn lists a named job poster you can message from the job page
+- 🤝 the company's employees who share a college or past employer with you
+  (Amrita, Krishna Engineering, GlobalLogic, NCERT, Optym, ICG Medical), the
+  people most likely to refer you
+- 👥 the company's recruiters (People tab filtered by "talent")
 
 ## Setup
 

@@ -6,6 +6,7 @@
 // posted first.
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { scoreJob } from './match.mjs';
 
 // Broad on purpose: any developer/engineer/lead/architect title AND at least
 // one technology from the resume. LinkedIn matches these against title and
@@ -239,12 +240,41 @@ function hiringTeamUrl(job) {
   return `https://www.linkedin.com/company/${job.companySlug}/people/?keywords=talent`;
 }
 
+// Employees who share a college or past employer with the resume: the
+// people most likely to refer. The People tab accepts OR in keywords.
+const REFERRAL_KEYWORDS =
+  'Amrita OR "Krishna Engineering" OR GlobalLogic OR NCERT OR Optym OR "ICG Medical"';
+function referralUrl(job) {
+  if (!job.companySlug) return null;
+  return `https://www.linkedin.com/company/${job.companySlug}/people/?keywords=${encodeURIComponent(REFERRAL_KEYWORDS)}`;
+}
+
+// "Be among the first 25 applicants" / "12 applicants" / "Over 200 applicants"
+function applicantCount(text) {
+  if (!text) return null;
+  if (/among the first/i.test(text)) return 0;
+  const m = text.match(/(\d[\d,]*)/);
+  return m ? Number(m[1].replace(/,/g, '')) : null;
+}
+
+function applicantsLabel(j) {
+  const n = applicantCount(j.applicants);
+  if (n === null) return '';
+  if (n === 0) return ' · 🟢 <25 applicants';
+  return n < 25 ? ` · 🟢 ${n} applicants` : ` · ${/over/i.test(j.applicants) ? 'over ' : ''}${n} applicants`;
+}
+
 function jobLine(j, n, withCity) {
   const city = withCity ? ` (${shortCity(j.location) || 'India'})` : '';
-  const lines = [`${n}. ${j.title} @ ${j.company}${city}${ago(j)}`, `   ${j.url}`];
+  const star = j.match && j.match.tier === 'strong' ? '⭐ ' : '';
+  const lines = [`${n}. ${star}${j.title} @ ${j.company}${city}${ago(j)}${applicantsLabel(j)}`];
+  if (j.match && j.match.why.length) lines.push(`   ✓ ${j.match.why.join(' · ')}`);
+  lines.push(`   ${j.url}`);
   if (j.hasPoster) lines.push('   👤 Job poster listed: open the job and tap Message');
+  const refer = referralUrl(j);
+  if (refer) lines.push(`   🤝 Referrals: ${refer}`);
   const team = hiringTeamUrl(j);
-  if (team) lines.push(`   👥 ${team}`);
+  if (team) lines.push(`   👥 Recruiters: ${team}`);
   return lines.join('\n');
 }
 
@@ -262,13 +292,16 @@ function groupJobs(jobs) {
 async function notifyGroup(name, unsorted) {
   const isNcr = NCR_CITIES.has(name);
   // Most recently posted first: those are the ones to apply to first.
-  const jobs = [...unsorted].sort((a, b) => minutesAgo(a.postedText) - minutesAgo(b.postedText));
+  // Strong matches first; within a tier, most recently posted first.
+  const rank = (j) => (j.match && j.match.tier === 'strong' ? 0 : 1);
+  const jobs = [...unsorted].sort((a, b) => rank(a) - rank(b) || minutesAgo(a.postedText) - minutesAgo(b.postedText));
+  const strong = jobs.filter((j) => rank(j) === 0).length;
   const shown = jobs.slice(0, JOBS_PER_GROUP);
   const lines = [shown.map((j, i) => jobLine(j, i + 1, name === 'Other cities')).join('\n\n')];
   const extra = jobs.length - shown.length;
   if (extra > 0) lines.push(`\n+${extra} more${name === 'Other cities' ? '' : ', tap to see all'}`);
   await publish({
-    title: `${name} · ${jobs.length} new job${jobs.length === 1 ? '' : 's'}`,
+    title: `${name} · ${jobs.length} new job${jobs.length === 1 ? '' : 's'}${strong ? ` (${strong} ⭐)` : ''}`,
     message: lines.join('\n'),
     // Tapping opens the single job, or the city's newest-first search.
     click: jobs.length === 1 ? jobs[0].url : name === 'Other cities' ? undefined : citySearchUrl(name),
@@ -290,6 +323,8 @@ async function enrich(jobs) {
       const html = await fetchText(`https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/${job.id}`);
       if (html) {
         job.applicants = parseApplicants(html);
+        const desc = html.match(/show-more-less-html__markup[^>]*>([\s\S]*?)<\/div>/i);
+        job.description = desc ? desc[1].replace(/<[^>]+>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ').replace(/\s+/g, ' ') : '';
         // Shown only when a named poster is attached to the job (their name
         // is visible only when logged in).
         job.hasPoster = /message-the-recruiter/.test(html);
@@ -343,7 +378,7 @@ export async function main() {
     await jitter(5000, 9000);
   }
 
-  const fresh = [...byId.values()].filter((j) => !seen[j.id] && !EXCLUDE_TITLE.test(j.title || ''));
+  let fresh = [...byId.values()].filter((j) => !seen[j.id] && !EXCLUDE_TITLE.test(j.title || ''));
   for (const j of byId.values()) if (EXCLUDE_TITLE.test(j.title || '')) seen[j.id] = Date.now();
   const now = Date.now();
 
@@ -359,6 +394,14 @@ export async function main() {
     });
   } else {
     await enrich(fresh);
+
+    // Score against the resume and drop weak matches (marked seen so they
+    // don't come back next run).
+    for (const j of fresh) j.match = scoreJob(j);
+    const weak = fresh.filter((j) => j.match.tier === 'weak');
+    for (const j of weak) seen[j.id] = now;
+    fresh = fresh.filter((j) => j.match.tier !== 'weak');
+    console.log(`Match: ${fresh.filter((j) => j.match.tier === 'strong').length} strong, ${fresh.length} sent, ${weak.length} weak hidden.`);
 
     // One notification per location, newest jobs first (LinkedIn returns
     // them newest first). NCR goes last so it lands on top of the list.
