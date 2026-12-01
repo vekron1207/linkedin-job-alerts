@@ -150,7 +150,9 @@ function loadState() {
   if (!existsSync(SEEN_FILE)) return null;
   try {
     const s = JSON.parse(readFileSync(SEEN_FILE, 'utf8'));
-    return { seen: s.seen || {}, blockedRuns: s.blockedRuns || 0 };
+    // throttleWarned is new; older state had no reliable blocked count, so
+    // start counting afresh.
+    return { seen: s.seen || {}, blockedRuns: 'throttleWarned' in s ? s.blockedRuns || 0 : 0, throttleWarned: !!s.throttleWarned };
   } catch {
     return { seen: {}, blockedRuns: 0 };
   }
@@ -332,7 +334,9 @@ export async function main() {
 
   // Runs don't fail on throttling (GitHub would email on every failed run).
   // Instead, warn once on the phone if it lasts about an hour.
-  const blocked = rateLimited || failures === searches.length;
+  // Only count a run as blocked when most searches failed; one skipped city
+  // is covered by the next run's 1-hour window anyway.
+  const blocked = failures * 2 > searches.length;
   const wasBlocked = (state.blockedRuns || 0) >= 2;
   state.blockedRuns = blocked ? (state.blockedRuns || 0) + 1 : 0;
   if (state.blockedRuns === 2) {
@@ -343,12 +347,14 @@ export async function main() {
       priority: 3,
     });
   }
-  if (!blocked && wasBlocked) {
+  if (!blocked && wasBlocked && state.throttleWarned) {
     await publish({ title: 'Job alerts: back to normal', message: 'LinkedIn checks are working again.', tags: ['white_check_mark'], priority: 2 });
   }
+  if (state.blockedRuns === 2) state.throttleWarned = true;
+  if (!blocked) state.throttleWarned = false;
 
   saveState(state);
-  console.log(`New: ${firstRun ? 0 : fresh.length}. Tracking ${Object.keys(seen).length} seen job(s).${blocked ? ' Throttled this run.' : ''}`);
+  console.log(`New: ${firstRun ? 0 : fresh.length}. Tracking ${Object.keys(seen).length} seen job(s).${failures ? ` ${failures} search(es) throttled.` : ''}`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
