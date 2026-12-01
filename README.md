@@ -11,6 +11,7 @@ Keywords: any developer / engineer / full stack / backend / SDE / lead /
 architect title, **and** at least one of Next.js, React, Node.js, TypeScript,
 JavaScript, Python, Django, FastAPI, Java, Spring Boot, .NET, C#, Azure, AWS,
 Salesforce, Docker, Kubernetes, PostgreSQL, microservices. All workplace types.
+Internship, trainee, recruiter/HR, sales and marketing titles are skipped.
 Only jobs posted in the last hour, newest first.
 
 | Search | Checked | Alert |

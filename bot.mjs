@@ -30,6 +30,11 @@ const SEARCHES = [
   { name: 'India', geoId: '102713980', priority: false },
 ];
 
+// Titles that match the broad keywords but aren't relevant (descriptions
+// often mention developers or tech even for these roles).
+const EXCLUDE_TITLE =
+  /\b(intern|internship|trainee|fresher|apprentice|recruiter|talent acquisition|hr\b|human resources|sales|marketing|business development|teacher|tutor|faculty|content writer)\b/i;
+
 const POSTED_WITHIN_SECONDS = 3600; // LinkedIn "past hour" filter
 const PAGES_PER_SEARCH = 2; // guest API returns ~10 jobs per page
 const SEEN_FILE = process.env.SEEN_FILE || 'state/seen.json';
@@ -230,7 +235,8 @@ export async function main() {
     await jitter(5000, 9000);
   }
 
-  const fresh = [...byId.values()].filter((j) => !seen[j.id]);
+  const fresh = [...byId.values()].filter((j) => !seen[j.id] && !EXCLUDE_TITLE.test(j.title || ''));
+  for (const j of byId.values()) if (EXCLUDE_TITLE.test(j.title || '')) seen[j.id] = Date.now();
   const now = Date.now();
 
   if (firstRun) {
