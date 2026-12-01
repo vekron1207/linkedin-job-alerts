@@ -19,11 +19,14 @@ Every run checks Delhi NCR (Noida + 50 mi: Gurugram, Delhi), Bengaluru, Pune
 and India-wide, then sends **one notification per location** with the 4 most
 recently posted jobs first, each with how long ago it was posted (and "+N more"):
 
-| Notification | Priority |
+| Notification | Order |
 |---|---|
-| Noida · N new jobs, Gurugram · N new jobs, Delhi NCR · N new jobs | high (short vibration), sent last so they sit on top |
-| Bengaluru · N new jobs, Pune · N new jobs | normal |
-| Other cities · N new jobs (Hyderabad, Chennai, remote…) | low |
+| Noida · N new jobs, Gurugram · N new jobs, Delhi NCR · N new jobs | sent last, so they sit on top |
+| Bengaluru · N new jobs, Pune · N new jobs | before NCR |
+| Other cities · N new jobs (Hyderabad, Chennai, remote…) | first |
+
+All notifications are sent at low priority (2): they appear silently, with
+no sound or vibration.
 
 Each job line has its link; tapping a city notification opens that city's
 LinkedIn search sorted newest first. A job matching several searches is sent

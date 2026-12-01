@@ -305,8 +305,8 @@ async function notifyGroup(name, unsorted) {
     message: lines.join('\n'),
     // Tapping opens the single job, or the city's newest-first search.
     click: jobs.length === 1 ? jobs[0].url : name === 'Other cities' ? undefined : citySearchUrl(name),
-    // 4 = high: pop-up with a short vibration (5 = urgent vibrates long).
-    priority: isNcr ? 4 : name === 'Other cities' ? 2 : 3,
+    // 2 = low: shows silently, with no sound or vibration.
+    priority: 2,
     tags: isNcr ? ['rotating_light', 'briefcase'] : ['briefcase'],
   });
 }
@@ -390,7 +390,7 @@ export async function main() {
       title: 'Job alerts are live',
       message: `Watching ${SEARCHES.map((s) => s.name).join(', ')}. ${byId.size} job(s) from the last hour were noted; you'll get alerts for anything newer.${rateLimited ? ' (Some searches were rate-limited on this first run.)' : ''}`,
       tags: ['white_check_mark'],
-      priority: 3,
+      priority: 2,
     });
   } else {
     await enrich(fresh);
@@ -428,7 +428,7 @@ export async function main() {
       title: 'Job alerts: LinkedIn is throttling',
       message: 'The last 2 checks (about an hour) were rate-limited, so some alerts may be missed. It keeps retrying every 30 minutes.',
       tags: ['warning'],
-      priority: 3,
+      priority: 2,
     });
   }
   if (!blocked && wasBlocked && state.throttleWarned) {
