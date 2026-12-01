@@ -11,16 +11,18 @@ Keywords: any developer / engineer / full stack / backend / SDE / lead /
 architect title, **and** at least one of Next.js, React, Node.js, TypeScript,
 JavaScript, Python, Django, FastAPI, Java, Spring Boot, .NET, C#, Azure, AWS,
 Salesforce, Docker, Kubernetes, PostgreSQL, microservices. All workplace types.
-Internship, trainee, recruiter/HR, sales and marketing titles are skipped.
+Internship, trainee, recruiter/HR, sales, marketing, testing/QA, business
+analyst, administrator, customer success and data scientist titles are skipped.
 Only jobs posted in the last hour, newest first.
 
-| Search | Checked | Alert |
+| Search | Checked | How it arrives |
 |---|---|---|
-| Delhi NCR (Noida + 50 mi: Gurugram, Delhi) | every run (~5 min) | urgent |
-| Bengaluru, Pune, India-wide | one per run, in turn (~15 min each) | high |
+| Delhi NCR (Noida + 50 mi: Gurugram, Delhi) | every run (~5 min) | one urgent alert per job, titled with the city ("Noida · …") |
+| Bengaluru, Pune | one per run, in turn | one summary per city per run |
+| India-wide | in turn | one "Other cities" summary, grouped by city |
 
-Each alert shows title, company, location, posted time, applicant count, and
-opens the job when tapped. A job matching several searches is sent once.
+NCR alerts show applicant count and open the job when tapped; summaries list
+each job with its link. A job matching several searches is sent once.
 
 Edit `KEYWORDS` and `SEARCHES` at the top of `bot.mjs` to change this.
 
