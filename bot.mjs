@@ -2,7 +2,8 @@
 // new since the last run to an ntfy topic. No LinkedIn account is used.
 // Runs every ~30 minutes in GitHub Actions; seen job IDs persist via the
 // Actions cache (see .github/workflows/job-alerts.yml). Each run sends one
-// notification per location with the newest few jobs there.
+// notification per location with the newest few jobs there, most recently
+// posted first.
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 
@@ -210,9 +211,26 @@ function citySearchUrl(city) {
   return `https://www.linkedin.com/jobs/search/?${params}`;
 }
 
+// "12 minutes ago" -> 12, "1 hour ago" -> 60. Unknown sorts last.
+function minutesAgo(postedText) {
+  if (!postedText) return Infinity;
+  if (/just now|moments? ago|seconds? ago/i.test(postedText)) return 0;
+  const m = postedText.match(/(\d+)\s*(minute|hour|day|week)/i);
+  if (!m) return Infinity;
+  const n = Number(m[1]);
+  return { minute: 1, hour: 60, day: 1440, week: 10080 }[m[2].toLowerCase()] * n;
+}
+
+function ago(j) {
+  const m = minutesAgo(j.postedText);
+  if (m === Infinity) return '';
+  if (m < 60) return ` · ${m} min ago`;
+  return ` · ${Math.round(m / 60)}h ago`;
+}
+
 function jobLine(j, withCity) {
   const city = withCity ? ` (${shortCity(j.location) || 'India'})` : '';
-  return `• ${j.title} @ ${j.company}${city}\n  ${j.url}`;
+  return `• ${j.title} @ ${j.company}${city}${ago(j)}\n  ${j.url}`;
 }
 
 function groupJobs(jobs) {
@@ -226,8 +244,10 @@ function groupJobs(jobs) {
   return groups;
 }
 
-async function notifyGroup(name, jobs) {
+async function notifyGroup(name, unsorted) {
   const isNcr = NCR_CITIES.has(name);
+  // Most recently posted first: those are the ones to apply to first.
+  const jobs = [...unsorted].sort((a, b) => minutesAgo(a.postedText) - minutesAgo(b.postedText));
   const shown = jobs.slice(0, JOBS_PER_GROUP);
   const lines = shown.map((j) => jobLine(j, name === 'Other cities'));
   const extra = jobs.length - shown.length;

@@ -16,8 +16,8 @@ analyst, administrator, customer success and data scientist titles are skipped.
 Only jobs posted in the last hour, newest first.
 
 Every run checks Delhi NCR (Noida + 50 mi: Gurugram, Delhi), Bengaluru, Pune
-and India-wide, then sends **one notification per location** with the newest
-4 jobs (and "+N more"):
+and India-wide, then sends **one notification per location** with the 4 most
+recently posted jobs first, each with how long ago it was posted (and "+N more"):
 
 | Notification | Priority |
 |---|---|
