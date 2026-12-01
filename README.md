@@ -31,6 +31,33 @@ once.
 
 Edit `KEYWORDS` and `SEARCHES` at the top of `bot.mjs` to change this.
 
+## Outreach for each job
+
+For every new job, the bot also reads the public job page and:
+
+- **Finds a contact email** if the post lists one ("send your CV to…").
+  Addresses aren't guessed; noreply, privacy and accommodation addresses are
+  ignored.
+- **Saves a Gmail draft** to that address with the resume attached (one of
+  three light-hearted templates). Drafts are never sent automatically; review
+  them in Gmail → Drafts. The same address isn't drafted again within 7 days.
+- **Adds a LinkedIn note** to the alert (💬, under 300 characters, so it fits a
+  connection request) and a link to the company's people page filtered to
+  recruiters (👥). Nothing is sent on LinkedIn automatically.
+
+Edit the templates in `outreach.mjs`.
+
+### Secrets for drafts
+
+| Secret | Value |
+|---|---|
+| `GMAIL_ADDRESS` | your Gmail address |
+| `GMAIL_APP_PASSWORD` | a Gmail app password (Google Account → Security → 2-Step Verification → App passwords) |
+| `RESUME_KEY` | the key `resume.pdf.enc` was encrypted with |
+
+Without them the bot still sends alerts and notes, just no drafts. To replace
+the resume: `openssl enc -aes-256-cbc -pbkdf2 -salt -in resume.pdf -out resume.pdf.enc -pass pass:<RESUME_KEY>`.
+
 ## Setup
 
 1. Repo **Settings → Secrets and variables → Actions → New repository
