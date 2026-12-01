@@ -16,7 +16,7 @@ analyst, administrator, customer success and data scientist titles are skipped.
 Only jobs posted in the last hour, newest first.
 
 Every run checks Delhi NCR (Noida + 50 mi: Gurugram, Delhi), Bengaluru, Pune
-and India-wide, then sends **one notification per location** with the 4 most
+and India-wide, then sends **one notification per location** with the 3 most
 recently posted jobs first, each with how long ago it was posted (and "+N more"):
 
 | Notification | Priority |
@@ -41,8 +41,9 @@ For every new job, the bot also reads the public job page and:
 - **Saves a Gmail draft** to that address with the resume attached (one of
   three light-hearted templates). Drafts are never sent automatically; review
   them in Gmail → Drafts. The same address isn't drafted again within 7 days.
-- **Adds a LinkedIn note** to the alert (💬, under 300 characters, so it fits a
-  connection request) and a link to the company's people page filtered to
+- **Adds a LinkedIn note** for each job, under 300 characters so it fits a
+  connection request: the alert's **Copy note 1/2/3** buttons copy just that
+  job's note. Each job also links to the company's people page filtered to
   recruiters (👥). Nothing is sent on LinkedIn automatically.
 
 Edit the templates in `outreach.mjs`.

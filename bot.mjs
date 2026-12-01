@@ -208,7 +208,9 @@ function shortCity(location) {
 // (Hyderabad, Chennai, remote…) is clubbed into one "Other cities" one.
 const NCR_CITIES = new Set(['Noida', 'Gurugram', 'Delhi NCR']);
 const OWN_GROUP_CITIES = new Set([...NCR_CITIES, 'Bengaluru', 'Pune']);
-const JOBS_PER_GROUP = 4;
+// ntfy allows at most 3 action buttons per notification, and each shown job
+// gets a "Copy note" button, so 3 jobs per location.
+const JOBS_PER_GROUP = 3;
 
 // LinkedIn search for a city, newest first, so "+N more" is one tap away.
 function citySearchUrl(city) {
@@ -234,14 +236,13 @@ function ago(j) {
   return ` · ${Math.round(m / 60)}h ago`;
 }
 
-function jobLine(j, withCity) {
+function jobLine(j, n, withCity) {
   const city = withCity ? ` (${shortCity(j.location) || 'India'})` : '';
-  const lines = [`• ${j.title} @ ${j.company}${city}${ago(j)}`, `  ${j.url}`];
-  if (j.draftedTo) lines.push(`  📧 Gmail draft ready → ${j.draftedTo}`);
-  else if (j.emails && j.emails.length) lines.push(`  📧 ${j.emails[0]}`);
+  const lines = [`${n}. ${j.title} @ ${j.company}${city}${ago(j)}`, `   ${j.url}`];
+  if (j.draftedTo) lines.push(`   📧 Gmail draft ready → ${j.draftedTo}`);
+  else if (j.emails && j.emails.length) lines.push(`   📧 ${j.emails[0]}`);
   const team = hiringTeamUrl(j);
-  if (team) lines.push(`  👥 Hiring team: ${team}`);
-  lines.push(`  💬 ${buildLinkedInNote(j)}`);
+  if (team) lines.push(`   👥 ${team}`);
   return lines.join('\n');
 }
 
@@ -261,14 +262,17 @@ async function notifyGroup(name, unsorted) {
   // Most recently posted first: those are the ones to apply to first.
   const jobs = [...unsorted].sort((a, b) => minutesAgo(a.postedText) - minutesAgo(b.postedText));
   const shown = jobs.slice(0, JOBS_PER_GROUP);
-  const lines = shown.map((j) => jobLine(j, name === 'Other cities')).join('\n\n').split('\n');
+  const lines = [shown.map((j, i) => jobLine(j, i + 1, name === 'Other cities')).join('\n\n')];
   const extra = jobs.length - shown.length;
-  if (extra > 0) lines.push(`+${extra} more${name === 'Other cities' ? '' : ', tap to see all'}`);
+  if (extra > 0) lines.push(`\n+${extra} more${name === 'Other cities' ? '' : ', tap to see all'}`);
+  lines.push('\n📋 "Copy note N" copies job N\'s LinkedIn note.');
   await publish({
     title: `${name} · ${jobs.length} new job${jobs.length === 1 ? '' : 's'}`,
     message: lines.join('\n'),
     // Tapping opens the single job, or the city's newest-first search.
     click: jobs.length === 1 ? jobs[0].url : name === 'Other cities' ? undefined : citySearchUrl(name),
+    // One button per job: copies just that job's LinkedIn note.
+    actions: shown.map((j, i) => ({ action: 'copy', label: `Copy note ${i + 1}`, value: buildLinkedInNote(j) })),
     priority: isNcr ? 5 : name === 'Other cities' ? 2 : 3,
     tags: isNcr ? ['rotating_light', 'briefcase'] : ['briefcase'],
   });
