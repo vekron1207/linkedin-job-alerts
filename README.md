@@ -28,6 +28,9 @@ recently posted jobs first, each with how long ago it was posted (and "+N more")
 All notifications are sent at low priority (2): they appear silently, with
 no sound or vibration.
 
+When a check finds nothing new, it sends a silent "No new jobs · <time>"
+notification, so you can tell the bot is still running.
+
 Each job line has its link; tapping a city notification opens that city's
 LinkedIn search sorted newest first. A job matching several searches is sent
 once.

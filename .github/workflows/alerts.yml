@@ -54,8 +54,10 @@ jobs:
       # GitHub's cron can start late or not at all on new repos, so each run
       # queues the next one ~30 minutes after it started. Runs started by
       # GITHUB_TOKEN via workflow_dispatch are allowed to trigger workflows.
-      # Skips queuing if another run is already waiting or running, so the
-      # cron backup and this chain never multiply.
+      # Always queues: the concurrency group keeps at most one run waiting
+      # (a newer one replaces it), so extra chains collapse back into one.
+      # Skipping when "another run looked queued" broke the chain once, when
+      # that other run was then dropped.
       - name: Queue next check
         if: always()
         env:
@@ -64,12 +66,12 @@ jobs:
           elapsed=$(( $(date +%s) - RUN_STARTED ))
           wait=$(( 1790 - elapsed ))
           if [ "$wait" -gt 0 ]; then sleep "$wait"; fi
-          queued=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=queued&per_page=1" --jq '.total_count')
-          running=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=in_progress&per_page=1" --jq '.total_count')
-          others=$(( queued + running - 1 ))
-          if [ "$others" -gt 0 ]; then
-            echo "Another run is already queued or running; not queuing a duplicate."
-          else
-            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/alerts.yml/dispatches" -f ref="$GITHUB_REF_NAME"
-            echo "Queued the next check."
-          fi
+          for attempt in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/alerts.yml/dispatches" -f ref="$GITHUB_REF_NAME"; then
+              echo "Queued the next check."
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::Could not queue the next check."
+          exit 1

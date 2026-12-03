@@ -414,6 +414,17 @@ export async function main() {
       await jitter(800, 1500);
     }
     for (const j of fresh) seen[j.id] = now;
+
+    // Heartbeat, so a quiet half hour is clearly not a stuck bot.
+    if (fresh.length === 0) {
+      const at = new Date(now).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true });
+      await publish({
+        title: `No new jobs · ${at}`,
+        message: `Checked ${SEARCHES.map((s) => s.name).join(', ')}: ${byId.size} posted in the last hour, none new or matching.${failures ? ` ${failures} search(es) were rate-limited and will be covered next run.` : ''} Next check in about 30 minutes.`,
+        tags: ['zzz'],
+        priority: 2,
+      });
+    }
   }
 
   // Runs don't fail on throttling (GitHub would email on every failed run).
